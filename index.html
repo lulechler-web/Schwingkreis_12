@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>Schwingkreis Simulation mit Federpendel-Analogie</title>
+    <style>
+        body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; background-color: #f8f9fa; padding-top: 20px; margin: 0; }
+        #circuitCanvas { width: 500px; height: 550px; display: block; background: white; border: 1px solid #d1d1d1; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+        .controls { margin-top: 20px; display: flex; flex-direction: column; align-items: center; gap: 20px; width: 500px; }
+        
+        .slider-wrapper { width: 90%; position: relative; display: flex; flex-direction: column; }
+        input[type=range] { width: 100%; cursor: pointer; margin: 0; }
+        
+        .tick-marks { display: flex; justify-content: space-between; width: 100%; margin-top: 8px; font-weight: bold; color: #333; font-size: 20px; }
+        
+        .btn-group { display: flex; gap: 15px; }
+        button { padding: 12px 24px; font-size: 16px; cursor: pointer; background-color: #000; color: white; border: none; border-radius: 6px; font-weight: 600; transition: background 0.2s; min-width: 130px; }
+        button:hover { background-color: #333; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+        
+        .title-box { margin-bottom: 20px; font-weight: bold; font-size: 18px; color: #222; }
+    </style>
+</head>
+<body>
+
+    <div class="title-box">Simulation: Elektromagnetischer Schwingkreis & Federpendel</div>
+    
+    <canvas id="circuitCanvas"></canvas>
+    
+    <div class="controls">
+        <div class="slider-wrapper">
+            <input type="range" id="timeSlider" min="0" max="4" step="0.01" value="0">
+            <div class="tick-marks">
+                <span>t₀</span><span>t₁</span><span>t₂</span><span>t₃</span><span>t₄</span>
+            </div>
+        </div>
+
+        <div class="btn-group">
+            <button id="playBtn">t₀ → t₁</button>
+            <button id="startOscBtn">Schwingung starten</button>
+        </div>
+    </div>
+
+<script>
+    const canvas = document.getElementById('circuitCanvas');
+    const ctx = canvas.getContext('2d');
+    const timeSlider = document.getElementById('timeSlider');
+    const playBtn = document.getElementById('playBtn');
+    const startOscBtn = document.getElementById('startOscBtn');
+
+    const scale = window.devicePixelRatio || 2;
+    const width = 500; const height = 550;
+    canvas.width = width * scale; canvas.height = height * scale;
+    ctx.scale(scale, scale);
+
+    let phaseStep = 0; 
+    let targetStep = 0;
+    let animating = false;
+    let isContinuousMode = false;
+    let continuousPhase = 0;
+    let targetContinuousPhase = 0;
+    
+    const animSpeed = 0.02;
+
+    const btnLabels = ["t₀ → t₁", "t₁ → t₂", "t₂ → t₃", "t₃ → t₄", "t₀"];
+
+    function updatePlayBtnText() {
+        if (isContinuousMode) return;
+        let step = Math.round(phaseStep);
+        if (step >= 0 && step <= 4) {
+            playBtn.innerText = btnLabels[step];
+        }
+    }
+
+    function drawSubscriptText(text, sub, x, y, color) {
+        ctx.fillStyle = color; ctx.font = "bold italic 18px serif";
+        let mainWidth = ctx.measureText(text).width;
+        ctx.font = "bold italic 13px serif";
+        let subWidth = ctx.measureText(sub).width;
+        let totalWidth = mainWidth + subWidth;
+        let startX = x - (totalWidth / 2);
+        ctx.font = "bold italic 18px serif";
+        ctx.fillText(text, startX, y);
+        ctx.font = "bold italic 13px serif";
+        ctx.fillText(sub, startX + mainWidth + 1, y + 5);
+    }
+
+    function drawVectorText(text, sub, x, y, color) {
+        ctx.fillStyle = color; ctx.font = "bold italic 18px serif";
+        let mainWidth = ctx.measureText(text).width;
+        ctx.font = "bold italic 13px serif";
+        let subWidth = ctx.measureText(sub).width;
+        let totalWidth = mainWidth + subWidth;
+        let startX = x - (totalWidth / 2);
+        
+        ctx.font = "bold italic 18px serif";
+        ctx.fillText(text, startX, y);
+        ctx.font = "bold italic 13px serif";
+        ctx.fillText(sub, startX + mainWidth + 1, y + 5);
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        let arrowY = y - 14; 
+        ctx.beginPath();
+        ctx.moveTo(startX, arrowY);
+        ctx.lineTo(startX + mainWidth, arrowY);
+        ctx.lineTo(startX + mainWidth - 3, arrowY - 2);
+        ctx.moveTo(startX + mainWidth, arrowY);
+        ctx.lineTo(startX + mainWidth - 3, arrowY + 2);
+        ctx.stroke();
+    }
+
+    function drawFieldLoop(xL, xR, yBase, offset, side, index, totalLevels, i_val) {
+        let yIn = yBase + (offset * side);
+        let invIndex = (totalLevels - index) + 1;
+        let arcHeight = 30 + (invIndex * 18); 
+        let spreadX = 55 + (invIndex * 15);   
+        ctx.beginPath();
+        ctx.moveTo(xL, yIn); ctx.lineTo(xR, yIn);
+        ctx.bezierCurveTo(xR + spreadX, yIn, xR + spreadX, yBase + (arcHeight * side), (xL + xR)/2, yBase + (arcHeight * side));
+        ctx.bezierCurveTo(xL - spreadX, yBase + (arcHeight * side), xL - spreadX, yIn, xL, yIn);
+        ctx.stroke();
+        
+        ctx.fillStyle = "orange";
+        let arrowX = (xL + xR) / 2;
+        let arrowY = yBase + (arcHeight * side);
+        let dir = (i_val >= 0) ? 1 : -1;
+
+        ctx.beginPath(); 
+        ctx.moveTo(arrowX + 5 * dir, arrowY); 
+        ctx.lineTo(arrowX - 5 * dir, arrowY - 4); 
+        ctx.lineTo(arrowX - 5 * dir, arrowY + 4); 
+        ctx.fill();
+    }
+
+    function drawMagneticField(x, y, i_val) {
+        let absI = Math.abs(i_val);
+        if (absI <= 0.05) return;
+        ctx.save(); ctx.strokeStyle = "orange"; ctx.lineWidth = 1.3;
+        let levels = Math.floor(absI * 3.9); 
+        const coilWidth = 140; 
+        for (let i = 1; i <= levels; i++) {
+            let offset = i * 3.5; 
+            drawFieldLoop(x, x + coilWidth, y, offset, -1, i, levels, i_val);
+            drawFieldLoop(x, x + coilWidth, y, offset, 1, i, levels, i_val);
+        }
+        ctx.restore();
+    }
+
+    function drawSpring(xStart, xEnd, y) {
+        ctx.beginPath();
+        let dx = xEnd - xStart;
+        let dir = dx > 0 ? 1 : -1;
+        let straight = 15; 
+        let springW = Math.max(0, Math.abs(dx) - 2 * straight);
+        let coils = 12; 
+        
+        ctx.moveTo(xStart, y);
+        ctx.lineTo(xStart + dir * straight, y);
+        
+        let steps = 500;
+        for (let i = 0; i <= steps; i++) {
+            let t = i / steps;
+            let px = xStart + dir * straight + dir * (t * springW);
+            let py = y + 12 * Math.sin(t * coils * 2 * Math.PI);
+            ctx.lineTo(px, py);
+        }
+        
+        ctx.lineTo(xEnd - dir * straight, y);
+        ctx.lineTo(xEnd, y);
+        ctx.stroke();
+    }
+
+    function drawMechanicalPendulum(q_val, i_val) {
+        const yBase = 460;
+        const centerX = 250;
+        const maxDeflection = 90;
+        
+        const currentX = centerX + (q_val * maxDeflection);
+
+        ctx.strokeStyle = "#444"; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(30, yBase - 35); ctx.lineTo(30, yBase + 35); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(470, yBase - 35); ctx.lineTo(470, yBase + 35); ctx.stroke();
+        
+        ctx.lineWidth = 1; ctx.strokeStyle = "#bbb";
+        ctx.beginPath(); ctx.moveTo(30, yBase + 25); ctx.lineTo(470, yBase + 25); ctx.stroke();
+
+        ctx.lineWidth = 2; ctx.strokeStyle = "#888";
+        drawSpring(30, currentX - 30, yBase - 5);
+        drawSpring(470, currentX + 30, yBase - 5);
+
+        ctx.fillStyle = "#607d8b";
+        ctx.fillRect(currentX - 30, yBase - 25, 60, 40);
+        
+        ctx.fillStyle = "#333";
+        ctx.beginPath(); ctx.arc(currentX - 15, yBase + 15, 10, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(currentX + 15, yBase + 15, 10, 0, Math.PI*2); ctx.fill();
+
+        ctx.fillStyle = "white"; ctx.font = "bold 18px sans-serif";
+        ctx.fillText("m", currentX - 9, yBase + 2);
+
+        if (!isContinuousMode && Math.abs(i_val) > 0.05) {
+            ctx.strokeStyle = "#2e7d32"; ctx.fillStyle = "#2e7d32"; ctx.lineWidth = 3;
+            let dir = i_val > 0 ? -1 : 1; 
+            let lenVX = Math.abs(i_val) * 60;
+            
+            let startVX = currentX - (dir * lenVX/2);
+            let endVX = currentX + (dir * lenVX/2);
+            
+            ctx.beginPath(); ctx.moveTo(startVX, yBase - 50); ctx.lineTo(endVX - (dir * 8), yBase - 50); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(endVX, yBase - 50); ctx.lineTo(endVX - (dir * 12), yBase - 56); ctx.lineTo(endVX - (dir * 12), yBase - 44); ctx.fill();
+            
+            if (!animating && Math.abs(i_val) > 0.95) {
+                drawVectorText("v", "max", currentX, yBase - 65, "#2e7d32");
+            } else {
+                drawVectorText("v", "", currentX, yBase - 65, "#2e7d32");
+            }
+        }
+
+        drawSubscriptText("-s", "max", centerX - maxDeflection, yBase + 45, "#888");
+        ctx.fillStyle = "#888"; ctx.font = "italic 15px sans-serif"; ctx.fillText("0", centerX - 5, yBase + 45);
+        drawSubscriptText("+s", "max", centerX + maxDeflection, yBase + 45, "#888");
+    }
+
+    function getWirePos(s, yOff) {
+        if (s < 0 || s > 870) return null;
+        if (s <= 135) return { x: 235 - s, y: 30 + yOff };
+        if (s <= 285) return { x: 100, y: 30 + yOff + (s - 135) };
+        if (s <= 365) return { x: 100 + (s - 285), y: 180 + yOff };
+        
+        if (s <= 505) {
+            let local_s = s - 365;
+            let arc_index = Math.floor(local_s / 35);
+            if (arc_index > 3) arc_index = 3; 
+            let arc_s = local_s % 35;
+            let rel_x = arc_s - 17.5;
+            let y_arc = 180 + yOff - Math.sqrt(Math.max(0, 17.5 * 17.5 - rel_x * rel_x));
+            return { x: 180 + local_s, y: y_arc };
+        }
+        
+        if (s <= 585) return { x: 320 + (s - 505), y: 180 + yOff };
+        if (s <= 735) return { x: 400, y: 180 + yOff - (s - 585) };
+        if (s <= 870) return { x: 400 - (s - 735), y: 30 + yOff };
+        return null;
+    }
+
+    function render() {
+        ctx.clearRect(0, 0, width, height);
+        
+        let phase = isContinuousMode ? continuousPhase : (phaseStep * (Math.PI / 4));
+        let q_val = Math.cos(phase);
+        let i_val = Math.sin(phase);
+        let yOff = 50; 
+
+        // LC KREIS LEITUNGEN
+        ctx.strokeStyle = "black"; ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(100, 30 + yOff); ctx.lineTo(235, 30 + yOff);
+        ctx.moveTo(400, 30 + yOff); ctx.lineTo(265, 30 + yOff);
+        ctx.moveTo(100, 30 + yOff); ctx.lineTo(100, 180 + yOff); ctx.lineTo(180, 180 + yOff);
+        ctx.moveTo(400, 30 + yOff); ctx.lineTo(400, 180 + yOff); ctx.lineTo(320, 180 + yOff);
+        ctx.stroke();
+
+        ctx.beginPath(); ctx.lineWidth = 3;
+        ctx.moveTo(235, -10 + yOff); ctx.lineTo(235, 70 + yOff); 
+        ctx.moveTo(265, -10 + yOff); ctx.lineTo(265, 70 + yOff); 
+        ctx.stroke();
+
+        ctx.lineWidth = 2; ctx.beginPath();
+        for(let i=0; i<4; i++) ctx.arc(197.5 + i*35, 180 + yOff, 17.5, Math.PI, 0, false);
+        ctx.stroke();
+
+        // ELEKTRONEN WÄHREND DER SCHWINGUNG 
+        if (isContinuousMode) {
+            ctx.fillStyle = "#1976D2"; 
+            for (let base_s = -200; base_s <= 1100; base_s += 15) {
+                let current_s = base_s - q_val * 110; 
+                let pos = getWirePos(current_s, yOff);
+                if (pos) {
+                    ctx.beginPath();
+                    ctx.arc(pos.x, pos.y, 4, 0, 2 * Math.PI);
+                    ctx.fill();
+                }
+            }
+        } else {
+            drawMagneticField(180, 180 + yOff, i_val);
+        }
+
+        // KONDENSATOR LADUNGEN UND E-FELD PFEILE
+        let absQ = Math.abs(q_val);
+        let currentCount = Math.round(absQ * 7); 
+        
+        if (currentCount > 0) {
+            const plateCenterY = 30 + yOff;
+            const totalSpace = 68; 
+            for(let i=0; i < currentCount; i++) {
+                let spacing = (currentCount > 1) ? totalSpace / (currentCount - 1) : 0;
+                let offset = (i - (currentCount - 1) / 2) * spacing;
+                let curY = plateCenterY + offset;
+                
+                ctx.font = "bold 20px sans-serif";
+                let leftChar = q_val < 0 ? "+" : "-";
+                let rightChar = q_val < 0 ? "-" : "+";
+                
+                ctx.fillStyle = leftChar === "+" ? "#d32f2f" : "#0056b3"; ctx.fillText(leftChar, 214, curY + 6);
+                ctx.fillStyle = rightChar === "+" ? "#d32f2f" : "#0056b3"; ctx.fillText(rightChar, 273, curY + 6);
+                
+                if (!isContinuousMode) {
+                    ctx.strokeStyle = "#4caf50"; ctx.fillStyle = "#4caf50"; ctx.lineWidth = 1.8;
+                    ctx.beginPath();
+                    let sX = (rightChar === "+") ? 265 : 235; 
+                    let eX = (rightChar === "+") ? 235 : 265;
+                    ctx.moveTo(sX, curY); ctx.lineTo(eX, curY); ctx.stroke();
+                    let dir = (eX < sX) ? -1 : 1;
+                    ctx.beginPath(); ctx.moveTo(eX, curY); ctx.lineTo(eX - 6 * dir, curY - 4); ctx.lineTo(eX - 6 * dir, curY + 4); ctx.fill();
+                }
+            }
+        }
+
+        if (!isContinuousMode && Math.abs(i_val) > 0.001) {
+            ctx.strokeStyle = "#2e7d32"; ctx.fillStyle = "#2e7d32"; ctx.lineWidth = 5;
+            let len = Math.abs(i_val) * 120; 
+            let dir = i_val > 0 ? -1 : 1; 
+            
+            let startX = 250 - (dir * len / 2);
+            let targetX = 250 + (dir * len / 2);
+
+            ctx.beginPath(); ctx.moveTo(startX, 245 + yOff); ctx.lineTo(targetX - (dir*18), 245 + yOff); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(targetX, 245 + yOff); ctx.lineTo(targetX - (dir*18), 245 + yOff - 12); ctx.lineTo(targetX - (dir*18), 245 + yOff + 12); ctx.fill();
+            
+            let currentI_centerX = (startX + targetX) / 2;
+            if (!animating && Math.abs(i_val) >= 0.98) {
+                drawSubscriptText("I", "max", currentI_centerX, 275 + yOff, "#2e7d32");
+            } else {
+                drawSubscriptText("I", "", currentI_centerX, 275 + yOff, "#2e7d32");
+            }
+        }
+
+        // INDUKTIONSSPANNUNG U_ind (Variabel, ausgeblendet exakt bei t0, t2, t4)
+        if (!isContinuousMode) {
+            let isAtZero = Math.abs(phaseStep) < 0.01;
+            let isAtTwo = Math.abs(phaseStep - 2) < 0.01;
+            let isAtFour = Math.abs(phaseStep - 4) < 0.01;
+            
+            if (!isAtZero && !isAtTwo && !isAtFour && phaseStep >= 0 && phaseStep <= 4) {
+                let len = Math.abs(q_val) * 140; // Länge proportional zu Q (Cosinus)
+                
+                // Pfeil nur zeichnen, wenn er lang genug für eine Pfeilspitze ist
+                if (len > 15) {
+                    ctx.strokeStyle = "#c62828"; ctx.fillStyle = "#c62828"; ctx.lineWidth = 4;
+                    let dir = q_val > 0 ? 1 : -1; 
+                    let centerU = 250;
+                    
+                    let startX = centerU - (dir * len / 2);
+                    let endX = centerU + (dir * len / 2);
+                    
+                    ctx.beginPath(); ctx.moveTo(startX, 130 + yOff); ctx.lineTo(endX - (dir*15), 130 + yOff); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(endX, 130 + yOff); ctx.lineTo(endX - (dir*15), 130 + yOff - 10); ctx.lineTo(endX - (dir*15), 130 + yOff + 10); ctx.fill();
+                    drawSubscriptText("U", "ind", centerU, 120 + yOff, "#c62828");
+                }
+            }
+        }
+
+        drawMechanicalPendulum(q_val, i_val);
+    }
+
+    function update() {
+        if (!animating) return;
+
+        if (isContinuousMode) {
+            continuousPhase += animSpeed;
+            if (continuousPhase >= targetContinuousPhase) {
+                isContinuousMode = false;
+                animating = false;
+                timeSlider.value = 0;
+                phaseStep = 0;
+                enableControls();
+                updatePlayBtnText();
+            }
+        } else {
+            if (phaseStep < targetStep) {
+                phaseStep += animSpeed;
+                if (phaseStep >= targetStep) {
+                    phaseStep = targetStep;
+                    animating = false;
+                    enableControls();
+                    updatePlayBtnText();
+                }
+            }
+            timeSlider.value = phaseStep;
+        }
+        render();
+        if (animating) requestAnimationFrame(update);
+    }
+
+    function disableControls() {
+        playBtn.disabled = true; startOscBtn.disabled = true; timeSlider.disabled = true;
+    }
+
+    function enableControls() {
+        playBtn.disabled = false; startOscBtn.disabled = false; timeSlider.disabled = false;
+    }
+
+    timeSlider.addEventListener('input', (e) => {
+        if (!animating && !isContinuousMode) {
+            let closest = Math.round(parseFloat(timeSlider.value));
+            timeSlider.value = closest;
+            phaseStep = closest;
+            render();
+            updatePlayBtnText();
+        } else {
+            e.preventDefault();
+            timeSlider.value = phaseStep;
+        }
+    });
+
+    playBtn.addEventListener('click', () => {
+        if (animating) return;
+        let currentWhole = Math.round(phaseStep);
+        
+        if (currentWhole >= 4) {
+            phaseStep = 0;
+            targetStep = 0;
+            timeSlider.value = 0;
+            render();
+            updatePlayBtnText();
+            return;
+        }
+        
+        targetStep = currentWhole + 1;
+        animating = true;
+        disableControls();
+        update();
+    });
+
+    startOscBtn.addEventListener('click', () => {
+        if (animating) return;
+        isContinuousMode = true;
+        continuousPhase = 0;
+        targetContinuousPhase = 3 * 2 * Math.PI;
+        animating = true;
+        disableControls();
+        update();
+    });
+
+    updatePlayBtnText();
+    render();
+</script>
+</body>
+</html>
